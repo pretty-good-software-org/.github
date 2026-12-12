@@ -1,0 +1,59 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate YAML and Markdown files
+        shell: bash
+        run: |
+          ruby -ryaml -e '
+            errors = []
+            Dir.glob("**/*", File::FNM_DOTMATCH).sort.each do |path|
+              next if path.start_with?(".git/") || path == ".git" || File.directory?(path)
+              raw = File.binread(path)
+              text = raw.force_encoding(Encoding::UTF_8)
+              unless text.valid_encoding?
+                errors << "#{path}: invalid UTF-8"
+                next
+              end
+              errors << "#{path}: contains CRLF line endings" if text.include?("\r")
+              errors << "#{path}: missing trailing newline" if !text.empty? && !text.end_with?("\n")
+              if path.end_with?(".yml", ".yaml")
+                begin
+                  parsed = YAML.safe_load(text)
+                  errors << "#{path}: YAML file is empty" if parsed.nil?
+                rescue => e
+                  errors << "#{path}: invalid YAML (#{e.message})"
+                end
+              elsif path.end_with?(".md")
+                errors << "#{path}: Markdown file is empty" if text.strip.empty?
+              end
+            end
+            unless errors.empty?
+              errors.each { |e| warn "ERROR: #{e}" }
+              exit 1
+            end
+            puts "All YAML and Markdown files are valid."
+          '
